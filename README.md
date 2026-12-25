@@ -11,9 +11,9 @@
 
 ## Download
 
-CYXC fork releases use `cyxc-vMAJOR.MINOR.PATCH` tags, separate from upstream `v*` tags. Linux amd64, arm64, riscv64, and loong64 binaries are available from [GitHub releases](https://github.com/cyxc1124/tunasync/releases).
+This fork builds its binaries and images from the [`cyxc` branch](https://github.com/cyxc1124/tunasync/tree/cyxc). Its release tags use `cyxc-vMAJOR.MINOR.PATCH`.
 
-The `cyxc-v0.2.1` container image is `ghcr.io/cyxc1124/tunasync:cyxc-v0.2.1`. Its manager and worker charts use chart version `0.2.1`, appVersion `cyxc-v0.2.1`, and the `IfNotPresent` pull policy.
+Pre-built binary for Linux x86_64 and ARM64 is available at [Github releases](https://github.com/tuna/tunasync/releases/latest).
 
 ## Design
 
@@ -52,8 +52,6 @@ PreSyncing                           Syncing                               Succe
 ```
 
 ## Building
-
-Container deployment is supported through the root `Dockerfile`; the manager and worker share one image. See [container deployment](container/README.md) for GHCR publishing and runtime configuration. The workspace's `charts/` collection provides Helm charts for the complete mirror service.
 
 Go version: 1.26
 
