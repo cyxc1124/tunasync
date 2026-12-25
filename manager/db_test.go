@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
+	bolterrors "go.etcd.io/bbolt/errors"
+
 	. "github.com/smartystreets/goconvey/convey"
 	. "github.com/tuna/tunasync/internal"
 )
@@ -237,5 +239,44 @@ func TestDBAdapter(t *testing.T) {
 		}()
 
 		DBAdapterTest(leveldbDB)
+	})
+}
+
+func TestBoltMirrorStatusPreservesReadError(t *testing.T) {
+	db, err := makeDBAdapter("bolt", filepath.Join(t.TempDir(), "bolt.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = db.GetMirrorStatus("worker", "debian")
+	if !errors.Is(err, bolterrors.ErrDatabaseNotOpen) {
+		t.Fatalf("GetMirrorStatus on closed BoltDB returned %v, want %v", err, bolterrors.ErrDatabaseNotOpen)
+	}
+}
+
+func TestBoltValuesOutliveTx(t *testing.T) {
+	Convey("bolt values stay valid after the transaction", t, func() {
+		tmpDir, err := os.MkdirTemp("", "tunasync")
+		defer os.RemoveAll(tmpDir)
+		So(err, ShouldBeNil)
+
+		db, err := makeDBAdapter("bolt", filepath.Join(tmpDir, "bolt.db"))
+		So(err, ShouldBeNil)
+		kv := db.(*kvDBAdapter).db
+		So(kv.Put(_statusBucketKey, "debian", []byte("synced")), ShouldBeNil)
+		// Too big to stay inline, so reads point into the mmap.
+		So(kv.Put(_statusBucketKey, "pad", make([]byte, 4096)), ShouldBeNil)
+		one, err := kv.Get(_statusBucketKey, "debian")
+		So(err, ShouldBeNil)
+		all, err := kv.GetAll(_statusBucketKey)
+		So(err, ShouldBeNil)
+
+		// Closing unmaps the file, as a remap under concurrent writes does.
+		So(db.Close(), ShouldBeNil)
+		So(string(one), ShouldEqual, "synced")
+		So(string(all["debian"]), ShouldEqual, "synced")
 	})
 }

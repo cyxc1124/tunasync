@@ -42,6 +42,8 @@ type kvAdapter interface {
 	Close() error
 }
 
+var ErrKeyNotFound = errors.New("key not found")
+
 const (
 	_workerBucketKey = "workers"
 	_statusBucketKey = "mirror_status"
@@ -189,9 +191,7 @@ func (b *kvDBAdapter) UpdateMirrorStatus(workerID, mirrorID string, status Mirro
 func (b *kvDBAdapter) GetMirrorStatus(workerID, mirrorID string) (m MirrorStatus, err error) {
 	id := mirrorID + "/" + workerID
 	v, err := b.db.Get(_statusBucketKey, id)
-	// Bolt returns a nil value for missing keys. The other backends return errors.
-	if (err == nil && v == nil) || errors.Is(err, redis.Nil) ||
-		errors.Is(err, badger.ErrKeyNotFound) || errors.Is(err, leveldb.ErrNotFound) {
+	if errors.Is(err, ErrKeyNotFound) {
 		return m, fmt.Errorf("%w: %q on worker %q", errMirrorNotFound, mirrorID, workerID)
 	}
 	if err == nil {
