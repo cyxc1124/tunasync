@@ -11,9 +11,7 @@
 
 ## Download
 
-Build and publish this fork from the `cyxc` branch.
-
-CYXC fork releases use `cyxc-vMAJOR.MINOR.PATCH` tags, separate from upstream `v*` tags. Linux amd64, arm64, riscv64, and loong64 binaries are available from [GitHub releases](https://github.com/cyxc1124/tunasync/releases).
+GitHub Actions builds `tunasync-bin` Linux amd64 development artifacts from the `cyxc` branch. The fork publishes Linux amd64 containers to GHCR using `cyxc-vMAJOR.MINOR.PATCH` for versioned images.
 
 The `cyxc-v0.2.1` container image is `ghcr.io/cyxc1124/tunasync:cyxc-v0.2.1`. Its manager and worker charts use chart version `0.2.1`, appVersion `cyxc-v0.2.1`, and the `IfNotPresent` pull policy.
 
