@@ -133,17 +133,14 @@ jobs:
     - name: Fetch and install uml package
       run: |
         sudo apt-get update
-        sudo apt-get install -y debian-archive-keyring
-        sudo ln -sf /usr/share/keyrings/debian-archive-keyring.gpg /etc/apt/trusted.gpg.d/
-        echo "deb http://deb.debian.org/debian bookworm main" | sudo tee /etc/apt/sources.list.d/bookworm.list
+        sudo apt-get install -y ca-certificates debian-archive-keyring
+        echo 'deb [signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] https://deb.debian.org/debian bookworm main' | sudo tee /etc/apt/sources.list.d/bookworm.list
         sudo apt-get update
-        apt-get download user-mode-linux/bookworm
+        apt-get download user-mode-linux/bookworm rsh-redone-client/bookworm
         sudo rm /etc/apt/sources.list.d/bookworm.list
         sudo apt-get update
-        sudo mv user-mode-linux_*.deb /tmp/uml.deb
-        sudo apt-get install --no-install-recommends -y /tmp/uml.deb
-        sudo rm /tmp/uml.deb
-        sudo apt-get install --no-install-recommends -y rsh-redone-client
+        sudo apt-get install --no-install-recommends -y ./user-mode-linux_*.deb ./rsh-redone-client_*.deb
+        rm ./user-mode-linux_*.deb ./rsh-redone-client_*.deb
 
     - name: Prepare uml environment
       run: |
