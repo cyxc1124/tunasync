@@ -54,7 +54,7 @@ jobs:
     - name: Setup test dependencies
       run: |
         sudo apt-get update
-        sudo apt-get install -y cgroup-tools
+        sudo apt-get install -y --no-install-recommends cgroup-tools e2fsprogs qemu-system-x86
         docker pull alpine:3.23
 
     - name: Check out code into the Go module directory
@@ -120,130 +120,51 @@ jobs:
       run: |
         mkdir -p /tmp/.buildx-cache
 
-    - name: Build Docker image for uml rootfs
+    - name: Build the cgroup v1 guest filesystem
       uses: docker/build-push-action@v7
       with:
-        context: .umlrootfs
-        file: .umlrootfs/Dockerfile
+        context: .cgroup-v1
+        file: .cgroup-v1/Dockerfile
         push: true
-        tags: localhost:5000/umlrootfs
+        tags: localhost:5000/cgroup-v1-rootfs
         cache-from: type=local,src=/tmp/.buildx-cache
         cache-to: type=local,dest=/tmp/.buildx-cache
 
-    - name: Fetch and install uml package
+    - name: Run cgroup v1 tests in a Debian VM
+      shell: bash
       run: |
-        sudo apt-get update
-        sudo apt-get install -y ca-certificates debian-archive-keyring
-        echo 'deb [signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] https://deb.debian.org/debian bookworm main' | sudo tee /etc/apt/sources.list.d/bookworm.list
-        sudo apt-get update
-        apt-get download user-mode-linux/bookworm rsh-redone-client/bookworm
-        sudo rm /etc/apt/sources.list.d/bookworm.list
-        sudo apt-get update
-        sudo apt-get install --no-install-recommends -y ./user-mode-linux_*.deb ./rsh-redone-client_*.deb
-        rm ./user-mode-linux_*.deb ./rsh-redone-client_*.deb
+        guest_dir=$(mktemp -d)
+        container_id=$(docker create localhost:5000/cgroup-v1-rootfs)
+        docker export "$container_id" | sudo tar -x -C "$guest_dir"
+        docker rm "$container_id"
+        # Container markers make systemd select the wrong cgroup hierarchy.
+        sudo rm -f "$guest_dir/.dockerenv" "$guest_dir/run/.containerenv"
+        printf '127.0.0.1 localhost\n::1 localhost\n' | sudo tee "$guest_dir/etc/hosts" >/dev/null
+        sudo install -m 0755 worker.test "$guest_dir/home/cgroup-test/worker.test"
+        sudo install -m 0644 "$guest_dir"/boot/vmlinuz-* "$RUNNER_TEMP/cgroup-v1-kernel"
+        sudo install -m 0644 "$guest_dir"/boot/initrd.img-* "$RUNNER_TEMP/cgroup-v1-initrd"
 
-    - name: Prepare uml environment
-      run: |
-        docker container create --name umlrootfs localhost:5000/umlrootfs
-        sudo mkdir -p umlrootfs
-        docker container export umlrootfs | sudo tar -xv -C umlrootfs
-        docker container rm umlrootfs
-        # This filesystem boots as a VM. Container markers make systemd ignore
-        # the kernel command line and select the wrong cgroup hierarchy.
-        sudo rm -f umlrootfs/.dockerenv umlrootfs/run/.containerenv
-        sudo cp -a --target-directory=umlrootfs/lib/ /usr/lib/uml/modules
-        /bin/echo -e "127.0.0.1       localhost\n254.255.255.1 host" | sudo tee umlrootfs/etc/hosts
-        sudo ip tuntap add dev umltap mode tap
-        sudo ip addr add 254.255.255.1/24 dev umltap
-        sudo ip link set umltap up
+        disk="$RUNNER_TEMP/cgroup-v1.img"
+        truncate -s 1G "$disk"
+        sudo mkfs.ext4 -q -F -d "$guest_dir" "$disk"
+        # Select the fully legacy hierarchy for the cgroup v1 tests.
+        timeout 240s qemu-system-x86_64 -machine q35 -accel kvm -accel tcg -m 2048 \
+          -display none -serial stdio -monitor none -no-reboot -nic none \
+          -kernel "$RUNNER_TEMP/cgroup-v1-kernel" -initrd "$RUNNER_TEMP/cgroup-v1-initrd" \
+          -drive "file=$disk,format=raw,if=virtio" \
+          -append 'root=/dev/vda rw console=ttyS0 systemd.unified_cgroup_hierarchy=0 systemd.legacy_systemd_cgroup_controller=1'
 
-    - name: Prepare Uml test service
-      run: |
-        CUSER="$(id --user --name)"
-        CUID="$(id --user)"
-        CGID="$(id --group)"
-        sudo chroot umlrootfs bash --noprofile --norc -eo pipefail << EOF
-          groupadd --gid "${CGID?}" "${CUSER?}"
-          useradd --create-home --home-dir "/home/${CUSER}" --gid "${CGID?}" \
-            --uid "${CUID?}" --shell "\$(which bash)" "${CUSER?}"
-        EOF
-        ln ./worker.test "umlrootfs/home/${CUSER}/worker.test"
-        sudo tee umlrootfs/etc/systemd/system/tunasync-cgroup-tests.service > /dev/null << EOF
-        [Unit]
-        Description=Tunasync cgroup v1 tests
-        After=local-fs.target systemd-user-sessions.service
-        [Service]
-        Type=oneshot
-        ExecStart=/usr/local/bin/run-cgroup-tests ${CUSER}
-        TimeoutStartSec=120
-        [Install]
-        WantedBy=multi-user.target
-        EOF
-        sudo chroot umlrootfs systemctl enable tunasync-cgroup-tests.service
-
-    - name: Start Uml
-      run: |
-        start_uml () {
-          # Bookworm otherwise uses a hybrid layout without systemd's v1 tasks file.
-          sudo bash -c 'linux root=/dev/root rootflags=/ rw rootfstype=hostfs mem=2G eth0=tuntap,umltap hostfs="$PWD/umlrootfs" con1=pts systemd.unified_cgroup_hierarchy=0 systemd.legacy_systemd_cgroup_controller=1 & pid=$!; echo "UMLINUX_PID=$pid" >> '"$GITHUB_ENV"
-        }
-        ( start_uml )
-        started=0
-        for i in $(seq 1 60); do
-          if ping -c 1 -w 1 254.255.255.2; then
-            started=1
-            break
-          fi
+        for file in cgroup-v1-tests.log cgroup-v1-tests.status profile3.gcov profile4.gcov; do
+          debugfs -R "dump /home/cgroup-test/$file $file" "$disk"
         done
-        if [ "$started" != "1" ]; then
-          echo "Failed to wait Umlinux online"
-          exit 1
-        fi
-
-    - name: Run Tests in Cgroupv1
-      run: |
-        CUSER="$(id --user --name)"
-        result_dir="umlrootfs/home/${CUSER}"
-        for attempt in $(seq 1 120); do
-          if [ -f "$result_dir/cgroup-v1-tests.status" ]; then
-            break
-          fi
-          sleep 1
-        done
-        if [ -f "$result_dir/cgroup-v1-tests.log" ]; then
-          cat "$result_dir/cgroup-v1-tests.log"
-        fi
-        test -f "$result_dir/cgroup-v1-tests.status"
-        test "$(cat "$result_dir/cgroup-v1-tests.status")" = 0
-        test -s "$result_dir/profile3.gcov"
-        test -s "$result_dir/profile4.gcov"
-
-    - name: Stop Uml
-      if: always() && env.UMLINUX_PID != ''
-      run: |
-        timeout 10s sudo rsh 254.255.255.2 systemctl poweroff || true
-        sleep 10
-        if [ -e "/proc/$UMLINUX_PID" ]; then
-          sleep 10
-          if [ -e "/proc/$UMLINUX_PID" ]; then
-            sudo kill -TERM "$UMLINUX_PID" || true
-            sleep 1
-          fi
-        fi
-        if [ -e "/proc/$UMLINUX_PID" ]; then
-          sleep 10
-          if [ -e "/proc/$UMLINUX_PID" ]; then
-            sudo kill -KILL "$UMLINUX_PID" || true
-            sleep 1
-          fi
-        fi
+        cat cgroup-v1-tests.log
+        test "$(cat cgroup-v1-tests.status)" = 0
+        test -s profile3.gcov
+        test -s profile4.gcov
 
     - name: Combine coverage files
       run : |
-        CUSER="$(id --user --name)"
-        "${HOME}/go/bin/gocovmerge" profile.gcov profile2.gcov \
-          "umlrootfs/home/${CUSER}/profile3.gcov" \
-          "umlrootfs/home/${CUSER}/profile4.gcov" \
+        "${HOME}/go/bin/gocovmerge" profile.gcov profile2.gcov profile3.gcov profile4.gcov \
           profile5_*.gcov > merged.gcov
         # remove cmdline tools from coverage statistics
         grep -v "cmd/.*\.go" merged.gcov > profile-all.gcov

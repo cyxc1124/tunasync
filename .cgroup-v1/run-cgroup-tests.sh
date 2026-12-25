@@ -4,7 +4,7 @@ set -euo pipefail
 test_user=$1
 cd "/home/$test_user"
 
-# hostfs exposes the result to the runner even if the remote shell is unavailable.
+# The runner reads the test results from the guest disk after shutdown.
 finish() {
     test_status=$?
     printf '%s\n' "$test_status" > cgroup-v1-tests.status.tmp
@@ -15,7 +15,7 @@ trap finish EXIT
 exec > cgroup-v1-tests.log 2>&1
 
 if systemd-detect-virt --container; then
-    echo 'UML must boot as a VM, not as a container' >&2
+    echo 'The cgroup v1 tests require a virtual machine.' >&2
     exit 1
 fi
 cat /proc/cmdline

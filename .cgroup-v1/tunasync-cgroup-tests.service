@@ -1,0 +1,13 @@
+[Unit]
+Description=Tunasync cgroup v1 tests
+After=local-fs.target systemd-user-sessions.service
+SuccessAction=poweroff
+FailureAction=poweroff
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/run-cgroup-tests cgroup-test
+TimeoutStartSec=120
+
+[Install]
+WantedBy=multi-user.target
